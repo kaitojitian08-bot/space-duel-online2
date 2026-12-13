@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SPACE DUEL ONLINE</title>
+<style>
+:root{color-scheme:dark;--bg:#080e20;--panel:#111d36;--blue:#38bdf8;--red:#fb7185}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#17264a,#080e20 65%);color:#eef5ff;font-family:system-ui,sans-serif;min-height:100vh}
+main{max-width:850px;margin:auto;padding:20px 14px 40px}
+h1{text-align:center;font-size:clamp(25px,5vw,40px);margin:8px 0;color:#a5dfff;letter-spacing:2px}
+.sub{text-align:center;color:#a9bad7;margin:0 0 18px}
+.panel{background:#111d36;border:1px solid #33496e;border-radius:15px;padding:14px;margin:12px 0}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+button{border:0;border-radius:10px;padding:12px 15px;font-weight:750;color:white;background:#245a91;cursor:pointer}
+button.secondary{background:#33445f}button:disabled{opacity:.45;cursor:not-allowed}
+input{min-width:0;flex:1;background:#081327;color:white;border:1px solid #52698e;border-radius:9px;padding:12px}
+#status{font-weight:700;text-align:center;color:#facc15;min-height:26px}
+#invite{display:none;margin-top:10px;overflow-wrap:anywhere;color:#9bdcff;font-size:13px}
+.stats{display:flex;justify-content:space-between;gap:12px;font-weight:800;margin:12px 2px}
+.p1{color:var(--blue)}.p2{color:var(--red);text-align:right}
+canvas{width:100%;display:block;border:2px solid #52698e;border-radius:14px;background:#080e20;touch-action:none}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.control{background:#102743;border:1px solid #285077;border-radius:12px;padding:10px}
+.control.red{background:#351b32;border-color:#74334d}
+.control h3{font-size:14px;margin:0 0 8px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;max-width:210px;margin:auto}
+.pad button{padding:12px 3px;background:#294b70;touch-action:none;user-select:none}
+.red .pad button{background:#71334c}
+.fire{width:100%;margin-top:7px;background:#075985;touch-action:none;user-select:none}
+.red .fire{background:#9f1239}
+.small{font-size:12px;color:#a9bad7;line-height:1.6}
+@media(max-width:500px){main{padding:12px 9px}.panel{padding:10px}.controls{gap:7px}.pad button{padding:10px 2px}}
+</style>
+</head>
+<body>
+<main>
+<h1>🚀 SPACE DUEL ONLINE</h1>
+<p class="sub">友達とURLでつながる2人対戦シューティング</p>
+<section class="panel">
+ <div class="row">
+  <button id="create">部屋を作る（ホスト）</button>
+  <button id="copy" class="secondary" disabled>招待リンクをコピー</button>
+ </div>
+ <div id="invite"></div>
+ <div class="row" style="margin-top:10px">
+  <input id="roomInput" placeholder="招待リンクまたは部屋IDを貼り付け">
+  <button id="join">部屋に参加</button>
+ </div>
+ <p class="small">ホストは部屋を作成し、招待リンクを友達に送ってね。友達はリンクを開くと参加画面になるよ。</p>
+</section>
+<div id="status">部屋を作るか、招待リンクから参加してください。</div>
+<div class="stats">
+ <div class="p1">🔵 PLAYER 1<br>❤️ <span id="hp1">5</span></div>
+ <div class="p2">🔴 PLAYER 2<br>❤️ <span id="hp2">5</span></div>
+</div>
+<canvas id="arena" width="700" height="500"></canvas>
+<div class="row" style="justify-content:center;margin-top:10px">
+ <button id="restart" class="secondary" disabled>再戦（ホスト）</button>
+</div>
+<div class="controls">
+ <div class="control">
+  <h3 class="p1">🔵 PLAYER 1（ホスト）</h3>
+  <div class="pad">
+   <span></span><button data-key="w">▲</button><span></span>
+   <button data-key="a">◀</button><button data-key="s">▼</button><button data-key="d">▶</button>
+  </div>
+  <button class="fire" data-key="f">FIRE!（F）</button>
+ </div>
+ <div class="control red">
+  <h3 class="p2">🔴 PLAYER 2（ゲスト）</h3>
+  <div class="pad">
+   <span></span><button data-key="ArrowUp">▲</button><span></span>
+   <button data-key="ArrowLeft">◀</button><button data-key="ArrowDown">▼</button><button data-key="ArrowRight">▶</button>
+  </div>
+  <button class="fire" data-key="Enter">FIRE!（Enter）</button>
+ </div>
+</div>
+<p class="small">PC操作：P1はWASD＋F、P2は矢印キー＋Enter。スマホは画面下のボタンで操作できます。<br>※ホストのブラウザを閉じると部屋は終了します。無料の共有接続サービスを使う試作版のため、ネットワーク環境によっては接続できない場合があります。</p>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),canvas=$('arena'),ctx=canvas.getContext('2d');
+let peer=null,conn=null,role=null,roomId='',inviteUrl='',connected=false,keys={},remoteInput={},state=null,raf=0,last=0,hostLoop=0;
+const W=700,H=500;
+function say(t){$('status').textContent=t}
+function freshState(){return {players:[{x:85,y:250,hp:5,cd:0},{x:615,y:250,hp:5,cd:0}],shots:[],running:true,winner:'',tick:0}}
+function showStats(){if(!state)return;$('hp1').textContent=state.players[0].hp;$('hp2').textContent=state.players[1].hp}
+function setState(s){state=s;showStats();draw()}
+function makePeer(){return new Promise((resolve,reject)=>{
+ if(!window.Peer){reject(new Error('通信ライブラリを読み込めません。ネット接続を確認してください。'));return}
+ const p=new Peer();
+ p.on('open',id=>resolve([p,id]));
+ p.on('error',e=>{say('通信エラー：'+e.type);});
+ p.on('disconnected',()=>say('接続サーバーとの通信が切れました。再読み込みを試してください。'));
+ })}
+async function createRoom(){
+ cleanup();say('部屋を準備中…');
+ try{
+  const [p,id]=await makePeer();peer=p;role='host';roomId=id;
+  inviteUrl=new URL(location.href);inviteUrl.search='';inviteUrl.searchParams.set('room',id);inviteUrl=inviteUrl.toString();
+  $('invite').style.display='block';$('invite').textContent='招待リンク：'+inviteUrl;
+  $('copy').disabled=false;$('restart').disabled=false;
+  state=freshState();showStats();draw();
+  p.on('connection',c=>{
+   if(conn&&conn.open){c.close();return}
+   conn=c;wireConnection(c);
+  });
+  say('部屋を作成しました。友達の参加を待っています。');
+  $('roomInput').value=id;
+ }catch(e){say(e.message||'部屋を作成できませんでした。')}
+}
+function wireConnection(c){
+ c.on('open',()=>{
+  connected=true;say(role==='host'?'友達が参加しました！対戦開始！':'ホストに接続しました！対戦開始！');
+  if(role==='host'){state=freshState();send({type:'state',state});}
+ });
+ c.on('data',msg=>{
+  if(!msg||typeof msg!=='object')return;
+  if(role==='host'&&msg.type==='input'){remoteInput=msg.input||{}}
+  if(role==='guest'&&msg.type==='state'){state=msg.state;showStats();draw();if(state&&!state.running)say(state.winner+' の勝利！');}
+  if(role==='guest'&&msg.type==='start'){state=msg.state;showStats();draw();say('再戦開始！');}
+ });
+ c.on('close',()=>{connected=false;remoteInput={};say('相手との接続が切れました。');});
+ c.on('error',()=>say('通信エラーが発生しました。'));
+}
+async function joinRoom(id){
+ cleanup();id=(id||'').trim();
+ try{const u=new URL(id,location.href);if(u.searchParams.get('room'))id=u.searchParams.get('room')}catch(e){}
+ if(!id){say('招待リンクまたは部屋IDを入力してください。');return}
+ say('ホストに接続中…');
+ try{
+  const [p]=await makePeer();peer=p;role='guest';roomId=id;
+  conn=p.connect(id,{reliable:true});wireConnection(conn);
+  $('invite').style.display='none';$('copy').disabled=true;$('restart').disabled=true;
+  conn.on('open',()=>say('接続しました。ゲームを同期中…'));
+  setTimeout(()=>{if(!connected)say('まだ接続できません。ホストが部屋を開いているか確認してください。')},12000);
+ }catch(e){say(e.message||'参加できませんでした。')}
+}
+function send(m){if(conn&&conn.open)conn.send(m)}
+function cleanup(){
+ if(hostLoop)clearInterval(hostLoop);hostLoop=0;
+ if(conn){try{conn.close()}catch(e){}conn=null}
+ if(peer){try{peer.destroy()}catch(e){}peer=null}
+ role=null;connected=false;remoteInput={};keys={};$('copy').disabled=true;$('restart').disabled=true;
+}
+function inputFor(i){if(i===0)return {up:keys.w,left:keys.a,down:keys.s,right:keys.d,fire:keys.f};return role==='host'?remoteInput:{up:keys.ArrowUp,left:keys.ArrowLeft,down:keys.ArrowDown,right:keys.ArrowRight,fire:keys.Enter}}
+function hostTick(){
+ if(role!=='host'||!connected||!state||!state.running)return;
+ const dt=1;
+ state.players.forEach((p,i)=>{
+  const k=inputFor(i);if(k.left)p.x-=3.6*dt;if(k.right)p.x+=3.6*dt;if(k.up)p.y-=3.6*dt;if(k.down)p.y+=3.6*dt;
+  p.x=Math.max(22,Math.min(W-22,p.x));p.y=Math.max(22,Math.min(H-22,p.y));
+  p.cd=Math.max(0,p.cd-1);
+  if(k.fire&&p.cd<=0){const enemy=state.players[1-i],a=Math.atan2(enemy.y-p.y,enemy.x-p.x);state.shots.push({x:p.x+Math.cos(a)*22,y:p.y+Math.sin(a)*22,vx:Math.cos(a)*8,vy:Math.sin(a)*8,owner:i});p.cd=15}
+ });
+ state.shots.forEach(b=>{b.x+=b.vx;b.y+=b.vy});
+ for(let j=state.shots.length-1;j>=0;j--){
+  const b=state.shots[j],target=state.players[1-b.owner];
+  if(b.x<0||b.x>W||b.y<0||b.y>H){state.shots.splice(j,1);continue}
+  if(Math.hypot(b.x-target.x,b.y-target.y)<20){state.shots.splice(j,1);target.hp--;if(target.hp<=0){state.running=false;state.winner='PLAYER '+(b.owner+1)+' 勝利！';}}
+ }
+ showStats();draw();send({type:'state',state});
+ if(!state.running)say(state.winner);
+}
+function draw(){
+ ctx.fillStyle='#080e20';ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle='#1c3153';ctx.lineWidth=1;
+ for(let x=0;x<W;x+=35){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
+ for(let y=0;y<H;y+=35){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ ctx.setLineDash([8,10]);ctx.strokeStyle='#385071';ctx.beginPath();ctx.moveTo(W/2,0);ctx.lineTo(W/2,H);ctx.stroke();ctx.setLineDash([]);
+ if(!state){ctx.fillStyle='#9fb1cc';ctx.textAlign='center';ctx.font='bold 22px sans-serif';ctx.fillText('CREATE A ROOM OR JOIN A FRIEND',W/2,H/2);return}
+ state.players.forEach((p,i)=>{
+  const color=i?'#fb7185':'#38bdf8',enemy=state.players[1-i],a=Math.atan2(enemy.y-p.y,enemy.x-p.x);
+  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(a);ctx.shadowColor=color;ctx.shadowBlur=18;ctx.fillStyle=color;
+  ctx.beginPath();ctx.moveTo(22,0);ctx.lineTo(-14,-14);ctx.lineTo(-8,0);ctx.lineTo(-14,14);ctx.closePath();ctx.fill();ctx.restore();
+ });
+ state.shots.forEach(b=>{ctx.fillStyle=b.owner?'#fda4af':'#7dd3fc';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(b.x,b.y,5,0,Math.PI*2);ctx.fill()});ctx.shadowBlur=0;
+ if(!connected){ctx.fillStyle='#cbd5e1';ctx.textAlign='center';ctx.font='16px sans-serif';ctx.fillText(role==='host'?'友達の参加を待っています…':'ホストに接続中…',W/2,30)}
+ if(state&&!state.running){ctx.fillStyle='#050914cc';ctx.fillRect(0,0,W,H);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 34px sans-serif';ctx.fillText(state.winner,W/2,H/2)}
+}
+function frame(){if(role==='host'&&connected){hostTick()}else if(role==='guest'&&connected){send({type:'input',input:inputFor(1)})}raf=requestAnimationFrame(frame)}
+$('create').onclick=createRoom;
+$('join').onclick=()=>joinRoom($('roomInput').value);
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(inviteUrl);say('招待リンクをコピーしました！')}catch(e){say('リンクを選択してコピーしてください。')}};
+$('restart').onclick=()=>{if(role!=='host'||!connected)return;state=freshState();send({type:'start',state});say('再戦開始！')};
+window.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[e.key]=true});
+window.addEventListener('keyup',e=>keys[e.key]=false);
+document.querySelectorAll('[data-key]').forEach(b=>{
+ const k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;b.setPointerCapture(e.pointerId)});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));
+});
+window.addEventListener('beforeunload',cleanup);
+if(location.search){const params=new URLSearchParams(location.search);const id=params.get('room');if(id){$('roomInput').value=id;joinRoom(id)}}
+draw();raf=requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
